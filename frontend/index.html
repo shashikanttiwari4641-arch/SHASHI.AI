@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#f7f7f4"><title>Shashikant Tiwari — AI Profile</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="page">
+    <header class="topbar"><a class="brand" href="#"><span class="brand-mark">S</span><span>SHASHI<span class="brand-muted">.AI</span></span></a><span class="availability"><i></i> Open to opportunities</span></header>
+    <section class="hero">
+      <div class="intro"><div class="eyebrow"><span></span> YOUR NEXT TEAMMATE, GET TO KNOW ME</div><h1>Hi, I’m<br><em>Shashikant.</em></h1><p class="subhead">Building thoughtful software, one problem at a time.</p>
+        <div class="profile"><img src="pic.png" alt="Portrait of Shashikant Tiwari"><div><strong>Shashikant Tiwari</strong><span>B.Tech · Electronics &amp; Communication</span><span>3rd year · NIT Arunachal Pradesh</span></div></div>
+        <div class="facts"><span><b>7.93</b> CGPA</span><span><b>450+</b> LeetCode</span><span><b>2028</b> Class of</span></div>
+        <section class="saved-chats"><div class="saved-heading"><strong>Chat history</strong><span id="chatCount">Private to this browser</span></div><div id="conversationList" class="conversation-list"><span class="empty-chats">Your private conversations will appear here.</span></div></section>
+      </div>
+      <section class="chat-card" aria-label="Chat with Shashi's AI profile"><div class="chat-head"><div class="bot-icon">✳</div><div class="chat-title"><strong>Ask me anything</strong><span><i></i> AI profile · grounded in my resume</span></div><button class="new-chat" id="newChat">＋ New chat</button></div>
+        <div id="messages" class="messages"><div class="message assistant"><div class="bubble">Hey there! I’m Shashi’s AI profile. Ask me about projects, skills, experience, or anything else you’d like to know.</div></div><div class="suggestions"><button>Tell me about Shashi</button><button>What are his technical skills?</button><button>Tell me about the IIT Patna internship</button></div></div>
+        <form id="chatForm" class="composer"><textarea id="question" rows="1" placeholder="Ask a question…" aria-label="Your question"></textarea><button class="send" aria-label="Send message">↑</button></form><div class="chat-foot">Answers are based on Shashi’s resume and supplied profile information.</div>
+      </section>
+    </section>
+    <section class="resume-bar"><div class="resume-copy"><div class="resume-icon">↗</div><div><strong>Resume</strong><span>Get the latest copy or share an updated one.</span></div></div><div class="resume-actions"><a class="download" href="/api/resume" download>↓ <span>Download resume</span></a><label class="upload">↑ <span>Upload new</span><input id="resumeFile" type="file" accept="application/pdf"></label></div></section>
+    <footer><span>Made with care by Shashikant</span><a href="mailto:shashikant.ece.24@nitap.ac.in">shashikant.ece.24@nitap.ac.in ↗</a><button id="exportChat">Export chat as PDF ↗</button></footer>
+  </main><div id="toast" class="toast" role="status"></div><script src="app.js"></script>
+</body></html>

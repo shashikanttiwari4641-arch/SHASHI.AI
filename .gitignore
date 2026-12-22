@@ -1,0 +1,19 @@
+# Secrets and local environment
+.env
+.env.*
+.DS_Store
+*.pdf
+
+# JavaScript dependencies
+node_modules/
+
+# Python-generated files and environments
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+venv/
+.venv/
+backend/chats.sqlite3
