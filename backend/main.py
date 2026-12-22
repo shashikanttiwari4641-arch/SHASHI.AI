@@ -1,6 +1,6 @@
-import json
 import os
 import asyncio
+import re
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
-from pypdf import PdfReader
+from backend.resume_knowledge import RESUME_KNOWLEDGE
 
 load_dotenv()
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -47,33 +47,58 @@ class ChatRequest(BaseModel):
     history: list[dict[str, str]] = []
 
 
-def read_resume(path: Path) -> str:
-    if not path.exists():
-        return ""
-    try:
-        return "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
-    except Exception:
-        return ""
+STOP_WORDS = {"a", "an", "and", "are", "about", "can", "did", "do", "does", "for", "from", "he", "her", "his", "how", "i", "in", "is", "it", "me", "of", "on", "please", "shashi", "shashikant", "tell", "that", "the", "their", "there", "they", "this", "to", "was", "what", "when", "where", "which", "who", "why", "with", "would", "you", "your", "has", "have", "had"}
+
+
+def terms(text: str) -> set[str]:
+    return {word for word in re.findall(r"[a-z0-9]+(?:\+[a-z0-9]+)?", text.lower()) if word not in STOP_WORDS and len(word) > 1}
 
 
 def answer_from_qa(question: str) -> str:
     q = question.lower().strip()
+    normalized_q = re.sub(r"[^a-z0-9 ]", "", q)
+    query = terms(q)
+    if normalized_q in {"who is he", "who is shashi", "who is shashikant", "tell me about him", "tell me about shashi", "tell me about shashikant"} or ("about" in q and any(person in q for person in ("shashi", "shashikant", "him", "me")) and not query.intersection({"project", "projects", "restaurant", "internship", "education", "skills", "experience", "course", "courses"})):
+        return QA[0][1]
     if any(term in q for term in ("machine learning", "deep learning", " ml", " dl", "ml expert", "dl expert")):
         return "Shashi's exposure to machine learning comes from a research internship, and it is not Shashi's main focus. Shashi is focused on AI engineering, especially agentic AI."
-    best = max(QA, key=lambda pair: SequenceMatcher(None, q, pair[0].lower()).ratio())
-    # Use the known answers for direct questions and never fabricate an answer.
-    ratio = SequenceMatcher(None, q, best[0].lower()).ratio()
-    tokens = set(q.replace("?", "").split())
-    key_terms = set(best[0].lower().replace("?", "").replace("'s", "").split()) - {"what", "is", "are", "does", "did", "has", "how", "can", "i", "we", "you", "tell", "about", "the", "a", "an", "of", "to", "for", "shashi", "shashi's"}
-    if ratio >= 0.72 or (key_terms and len(tokens & key_terms) >= min(2, len(key_terms))):
-        return best[1]
-    resume = read_resume(RESUME_PATH)
-    terms = [t for t in tokens if len(t) > 3]
-    if resume and terms:
-        lines = [line.strip() for line in resume.splitlines() if line.strip() and sum(t in line.lower() for t in terms) >= min(2, len(terms))]
-        if lines:
-            return "From the current resume: " + " ".join(lines[:3])
-    return FALLBACK
+
+    aliases = {"12": {"12th", "senior", "secondary"}, "twelve": {"12th", "senior", "secondary"}, "10": {"10th", "secondary"}, "tenth": {"10th", "secondary"}, "gpa": {"cgpa"}, "college": {"institute", "nit", "university"}, "university": {"institute", "college", "nit"}, "phone": {"mobile", "contact"}, "languages": {"programming", "language"}, "language": {"programming"}, "role": {"internship", "experience"}, "work": {"experience", "project", "internship"}, "technologies": {"skills", "technology"}}
+    query |= set().union(*(aliases.get(word, set()) for word in query))
+    if not query:
+        return FALLBACK
+    if query.intersection({"skill", "skills", "technology", "technologies"}):
+        skill_answers = [QA[4][1]]
+        skill_answers.extend(fact["text"] for fact in RESUME_KNOWLEDGE if "skills" in fact["keywords"])
+        return " ".join(dict.fromkeys(skill_answers))
+    candidates: list[tuple[float, str, int]] = []
+    for question_text, answer in QA:
+        searchable = terms(question_text) | terms(answer)
+        overlap = query & searchable
+        if overlap:
+            coverage = len(overlap) / len(query)
+            exact_question = SequenceMatcher(None, normalized_q, re.sub(r"[^a-z0-9 ]", "", question_text.lower())).ratio()
+            candidates.append((coverage * 0.75 + exact_question * 0.25, answer, len(overlap)))
+    for fact in RESUME_KNOWLEDGE:
+        searchable = terms(fact["text"] + " " + " ".join(fact["keywords"]))
+        overlap = query & searchable
+        if overlap:
+            coverage = len(overlap) / len(query)
+            specificity = len(overlap) / max(1, len(searchable))
+            candidates.append((coverage * 0.85 + specificity * 0.15, fact["text"], len(overlap)))
+    if not candidates:
+        return FALLBACK
+    candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
+    best_score = candidates[0][0]
+    if best_score < 0.30:
+        return FALLBACK
+    # Return multiple sourced facts only when the question clearly asks about a broad topic.
+    selected = [candidates[0][1]]
+    if len(query & {"skills", "skill", "project", "projects", "experience", "education", "course", "courses", "internship", "internships", "contact"}) > 0:
+        selected.extend(item[1] for item in candidates[1:4] if item[0] >= max(0.32, best_score - 0.18))
+    else:
+        selected.extend(item[1] for item in candidates[1:3] if item[2] >= 2 and item[0] >= max(0.45, best_score - 0.16))
+    return " ".join(dict.fromkeys(selected))
 
 
 @app.get("/api/health")
@@ -86,19 +111,6 @@ def chat(request: ChatRequest):
     question = request.question.strip()
     if not question:
         raise HTTPException(400, "Please enter a question.")
-    # Optional Groq generation stays grounded in the supplied Q&A and active resume.
-    key = os.getenv("GROQ_API_KEY")
-    if key:
-        try:
-            from groq import Groq
-            context = "\n".join(f"Q: {q}\nA: {a}" for q, a in QA) + "\n\nResume text:\n" + read_resume(RESUME_PATH)
-            result = Groq(api_key=key).chat.completions.create(
-                model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-                messages=[{"role": "system", "content": "Answer recruiter questions only from the provided candidate facts. Never infer or invent. Present Shashi's AI interest as agentic AI. Do not describe Shashi as an ML or deep learning expert. If asked directly about ML or DL, say the exposure comes from a research internship and it is not Shashi's main focus. Distinguish studied knowledge from planned learning. Do not claim agent-building experience. Write in concise, natural prose using plain text only. Do not use markdown, bullets, headings, emojis, or decorative symbols. If absent, reply exactly: " + FALLBACK + "\n\nFacts:\n" + context}, *request.history[-10:], {"role": "user", "content": question}],
-            )
-            return {"answer": result.choices[0].message.content or FALLBACK}
-        except Exception:
-            pass
     return {"answer": answer_from_qa(question)}
 
 
@@ -109,24 +121,6 @@ async def chat_stream(request: ChatRequest):
         raise HTTPException(400, "Please enter a question.")
 
     async def generate():
-        key = os.getenv("GROQ_API_KEY")
-        if key:
-            try:
-                from groq import Groq
-                context = "\n".join(f"Q: {q}\nA: {a}" for q, a in QA) + "\n\nResume text:\n" + read_resume(RESUME_PATH)
-                stream = Groq(api_key=key).chat.completions.create(
-                    model=os.getenv("GROQ_MODEL", "openai/gpt-oss-120b"),
-                    messages=[{"role": "system", "content": "Answer recruiter questions only from the provided candidate facts. Never infer or invent. Present Shashi's AI interest as agentic AI. Do not describe Shashi as an ML or deep learning expert. If asked directly about ML or DL, say the exposure comes from a research internship and it is not Shashi's main focus. Distinguish studied knowledge from planned learning. Do not claim agent-building experience. Write in concise, natural prose using plain text only. Do not use markdown, bullets, headings, emojis, or decorative symbols. If absent, reply exactly: " + FALLBACK + "\n\nFacts:\n" + context}, *request.history[-10:], {"role": "user", "content": question}],
-                    stream=True,
-                )
-                for chunk in stream:
-                    content = chunk.choices[0].delta.content
-                    if content:
-                        yield content
-                return
-            except Exception:
-                # If generation is unavailable, still return the grounded local answer.
-                pass
         answer = answer_from_qa(question)
         for start in range(0, len(answer), 16):
             yield answer[start:start + 16]
