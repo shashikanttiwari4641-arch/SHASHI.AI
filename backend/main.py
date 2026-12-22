@@ -11,6 +11,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+from pypdf import PdfReader
 from backend.resume_knowledge import RESUME_KNOWLEDGE
 
 load_dotenv()
@@ -51,22 +52,48 @@ STOP_WORDS = {"a", "an", "and", "are", "about", "can", "did", "do", "does", "for
 
 
 def terms(text: str) -> set[str]:
-    return {word for word in re.findall(r"[a-z0-9]+(?:\+[a-z0-9]+)?", text.lower()) if word not in STOP_WORDS and len(word) > 1}
+    words = {word for word in re.findall(r"[a-z0-9]+(?:\+[a-z0-9]+)?", text.lower()) if word not in STOP_WORDS and len(word) > 1}
+    normalized = set()
+    for word in words:
+        if word.endswith("ies") and len(word) > 4:
+            word = word[:-3] + "y"
+        elif word.endswith("s") and not word.endswith(("ss", "us")) and len(word) > 3:
+            word = word[:-1]
+        normalized.add(word)
+    return normalized
+
+
+def parse_resume_lines(path: Path) -> list[str]:
+    """Extract searchable text from the active PDF; packaged facts cover deployments without the private PDF."""
+    if not path.is_file():
+        return []
+    try:
+        text = "\n".join(page.extract_text() or "" for page in PdfReader(str(path)).pages)
+    except Exception:
+        return []
+    return [re.sub(r"\s+", " ", line).strip(" •–-\t") for line in text.splitlines() if len(line.strip()) >= 8]
 
 
 def answer_from_qa(question: str) -> str:
     q = question.lower().strip()
     normalized_q = re.sub(r"[^a-z0-9 ]", "", q)
     query = terms(q)
-    if normalized_q in {"who is he", "who is shashi", "who is shashikant", "tell me about him", "tell me about shashi", "tell me about shashikant"} or ("about" in q and any(person in q for person in ("shashi", "shashikant", "him", "me")) and not query.intersection({"project", "projects", "restaurant", "internship", "education", "skills", "experience", "course", "courses"})):
+    if re.search(r"\bshashi\s*\.?\s*ai\b", q):
+        return next(fact["text"] for fact in RESUME_KNOWLEDGE if "Project SHASHI.AI" in fact["text"])
+    profile_question = normalized_q in {"who is he", "who is shashi", "who is shashikant", "tell me about him", "tell me about shashi", "tell me about shashikant"} or bool(re.fullmatch(r"(?:please )?(?:can you )?tell me about (?:shashi|shashikant|him)", normalized_q))
+    if profile_question:
         return QA[0][1]
     if any(term in q for term in ("machine learning", "deep learning", " ml", " dl", "ml expert", "dl expert")):
         return "Shashi's exposure to machine learning comes from a research internship, and it is not Shashi's main focus. Shashi is focused on AI engineering, especially agentic AI."
 
-    aliases = {"12": {"12th", "senior", "secondary"}, "twelve": {"12th", "senior", "secondary"}, "10": {"10th", "secondary"}, "tenth": {"10th", "secondary"}, "gpa": {"cgpa"}, "college": {"institute", "nit", "university"}, "university": {"institute", "college", "nit"}, "phone": {"mobile", "contact"}, "languages": {"programming", "language"}, "language": {"programming"}, "role": {"internship", "experience"}, "work": {"experience", "project", "internship"}, "technologies": {"skills", "technology"}}
+    aliases = {"12": {"12th", "senior", "secondary"}, "twelve": {"12th", "senior", "secondary"}, "10": {"10th", "secondary"}, "tenth": {"10th", "secondary"}, "gpa": {"cgpa"}, "college": {"institute", "nit", "university"}, "university": {"institute", "college", "nit"}, "phone": {"mobile", "contact"}, "languages": {"programming", "language"}, "language": {"programming"}, "role": {"internship", "experience"}, "work": {"experience", "project", "internship"}, "technologies": {"skills", "technology"}, "core": {"cs", "subject", "dsa", "algorithms", "oop", "operating", "database", "complexity", "fundamentals"}, "cs": {"subject", "dsa", "algorithms", "oop", "operating", "database", "complexity", "fundamentals"}, "subject": {"dsa", "algorithms", "oop", "operating", "database", "complexity", "fundamentals"}, "fundamental": {"dsa", "algorithms", "oop", "operating", "database", "complexity", "problem"}}
     query |= set().union(*(aliases.get(word, set()) for word in query))
     if not query:
         return FALLBACK
+    if "project" in query and (query.intersection({"all", "three", "each", "list"}) or re.search(r"\bprojects\b", q)):
+        return "Shashikant's three resume projects are SHASHI.AI, an AI recruiter chatbot that answers questions from a structured knowledge base; a multi-restaurant table booking platform with owner, customer and admin dashboards, live availability, JWT role-based access, REST APIs, MongoDB and cloud deployment; and an AI-powered resume analyzer that compares resumes with job descriptions, detects skill gaps, and generates interview questions and ATS-optimized resumes."
+    if query.intersection({"cs", "subject", "dsa", "algorithms", "oop", "operating", "database", "complexity", "fundamentals"}) and query.intersection({"core", "cs", "subject", "knowledge", "fundamental", "know", "study"}):
+        return "The resume lists data structures and algorithms, complexity analysis, object-oriented programming (OOP), operating systems (OS), database management systems (DBMS), and problem solving as Shashikant's computer science fundamentals."
     if query.intersection({"skill", "skills", "technology", "technologies"}):
         skill_answers = [QA[4][1]]
         skill_answers.extend(fact["text"] for fact in RESUME_KNOWLEDGE if "skills" in fact["keywords"])
@@ -86,6 +113,12 @@ def answer_from_qa(question: str) -> str:
             coverage = len(overlap) / len(query)
             specificity = len(overlap) / max(1, len(searchable))
             candidates.append((coverage * 0.85 + specificity * 0.15, fact["text"], len(overlap)))
+    for line in parse_resume_lines(RESUME_PATH):
+        overlap = query & terms(line)
+        if overlap:
+            coverage = len(overlap) / len(query)
+            specificity = len(overlap) / max(1, len(terms(line)))
+            candidates.append((coverage * 0.85 + specificity * 0.15, line, len(overlap)))
     if not candidates:
         return FALLBACK
     candidates.sort(key=lambda item: (item[0], item[2]), reverse=True)
